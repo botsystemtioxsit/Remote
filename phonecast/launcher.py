@@ -15,6 +15,7 @@ os.environ.setdefault("SDL_VIDEO_X11_WMCLASS", "phonecast")
 os.environ.setdefault("SDL_VIDEO_WAYLAND_WMCLASS", "phonecast")
 import pygame  # noqa: E402
 
+from . import osenv  # noqa: E402
 from . import settings as settings_mod  # noqa: E402
 from .adb import Adb, AdbError  # noqa: E402
 from .app import App, _font  # noqa: E402
@@ -31,6 +32,12 @@ CHECKLIST = [
     "    (или Настройки → Разработчики → Linux → Управление USB-устройствами).",
     "4. Разблокируйте телефон и нажмите «Разрешить» в запросе отладки.",
 ]
+if osenv.IS_WINDOWS:
+    CHECKLIST = CHECKLIST[:2] + [
+        "3. Если телефона нет в «Диспетчере устройств» — поставьте драйвер",
+        "    производителя телефона (или «Google USB Driver»).",
+        "4. Разблокируйте телефон и нажмите «Разрешить» в запросе отладки.",
+    ]
 
 
 def parse_bit_rate(text):
