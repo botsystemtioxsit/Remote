@@ -7,12 +7,13 @@ import os
 import shutil
 import sys
 
+from . import osenv
 from . import settings as settings_mod
 from .adb import Adb, AdbError
 
 
 def bundled_profiles_dir():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "profiles")
+    return osenv.resource_dir("profiles")
 
 
 # sha256 of bundled profiles shipped by earlier versions without a recorded
@@ -89,6 +90,50 @@ def seed_profiles(directory):
             f.write(("%s %s\n" % (fname, record[fname])) if record[fname] else fname + "\n")
 
 
+def selftest():
+    """Checks that everything the program needs is in place, without a phone."""
+    problems = []
+
+    def check(name, ok, info=""):
+        print("%-34s %s %s" % (name, "OK" if ok else "FAIL", info))
+        if not ok:
+            problems.append(name)
+
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    check("profiles shipped", len(os.listdir(bundled_profiles_dir())) >= 4, bundled_profiles_dir())
+    import av  # noqa: F401
+    import numpy  # noqa: F401
+    import pygame
+    pygame.init()
+    check("pygame window system", pygame.display.get_init())
+    check("font", pygame.font.match_font("arial") is not None or pygame.font.get_default_font() is not None)
+    from .launcher import ICON
+    check("icon", os.path.isfile(ICON), ICON)
+    from .session import SERVER_SHA256, ensure_server_file
+    try:
+        server = ensure_server_file()
+        from .session import _sha256
+        check("scrcpy-server", _sha256(server) == SERVER_SHA256, server)
+    except Exception as e:  # noqa: BLE001
+        check("scrcpy-server", False, str(e))
+    try:
+        from .adb import adb_path
+        check("adb", os.path.isfile(adb_path()), adb_path())
+    except AdbError as e:
+        check("adb", False, str(e).splitlines()[0])
+    from .media import find_audio_player
+    check("audio output available", find_audio_player() is not None,
+          "(нет звука — не ошибка, но проверьте sounddevice)" if find_audio_player() is None else "")
+    from .app import read_pc_clipboard
+    read_pc_clipboard()
+    check("clipboard call", True)
+    check("settings folder writable", os.access(os.path.dirname(settings_mod.settings_path()) or ".", os.W_OK)
+          or not os.path.exists(os.path.dirname(settings_mod.settings_path())), settings_mod.settings_path())
+    print("selftest:", "FAILED: " + ", ".join(problems) if problems else "OK")
+    return 1 if problems else 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="phonecast",
@@ -111,7 +156,12 @@ def main(argv=None):
     p.add_argument("--server-file", help="путь к scrcpy-server (если нет интернета для скачивания)")
     p.add_argument("--list-devices", action="store_true", help="показать подключённые устройства")
     p.add_argument("-v", "--verbose", action="store_true", help="подробный лог с телефона")
+    p.add_argument("--selftest", action="store_true",
+                   help="проверить, что программа собрана целиком (для автосборки), и выйти")
     args = p.parse_args(argv)
+
+    if args.selftest:
+        return selftest()
 
     if args.list_devices:
         try:

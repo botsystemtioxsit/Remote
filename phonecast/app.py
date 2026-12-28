@@ -12,7 +12,7 @@ import numpy
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
-from . import control, hid, keys  # noqa: E402
+from . import control, hid, keys, osenv  # noqa: E402
 from . import settings as settings_mod  # noqa: E402
 from .editor import PANEL_W, Editor  # noqa: E402
 from .keymap import Engine, new_profile  # noqa: E402
@@ -39,14 +39,50 @@ HELP_LINES = [
 
 
 def _font(size, bold=False):
-    for name in ("dejavusans", "notosans", "liberationsans", "freesans", "ubuntu"):
+    for name in ("segoeui", "dejavusans", "notosans", "liberationsans", "freesans", "ubuntu",
+                 "arial"):
         path = pygame.font.match_font(name, bold=bold)
         if path:
             return pygame.font.Font(path, size)
     return pygame.font.Font(None, int(size * 1.3))
 
 
+def _read_windows_clipboard():
+    """Text from the Windows clipboard (CF_UNICODETEXT) without extra programs."""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+    for _ in range(10):  # another program may hold the clipboard for a moment
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.02)
+    else:
+        return None
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
 def read_pc_clipboard():
+    if osenv.IS_WINDOWS:
+        try:
+            return _read_windows_clipboard()
+        except (OSError, AttributeError, ValueError):
+            return None
     for cmd in (["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]):
         if shutil.which(cmd[0]):
             try:
@@ -301,7 +337,7 @@ class App:
                 # Only a hint: reconnecting on our own is worse than a skipped frame.
                 self._slow_warned = True
                 self.toast("Видео не успевает: уменьшите max_size или bit_rate в "
-                           "~/.config/phonecast/settings.json", 8)
+                           + settings_mod.settings_path(), 8)
 
     def _on_device_gone(self):
         self.device_gone = True
@@ -652,7 +688,8 @@ class App:
                 if text:
                     self.session.send(control.set_clipboard(text, paste=True))
                 else:
-                    self.toast("Не удалось прочитать буфер обмена (нужен wl-paste или xclip)")
+                    self.toast("Не удалось прочитать буфер обмена"
+                               + ("" if osenv.IS_WINDOWS else " (нужен wl-paste или xclip)"))
                 return
             # Printable keys arrive as TEXTINPUT, except with Ctrl/Alt held.
             if name not in keys.NON_TEXT_KEYS and not (mods & (pygame.KMOD_CTRL | pygame.KMOD_ALT)):

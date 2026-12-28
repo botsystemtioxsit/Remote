@@ -1,29 +1,156 @@
 name: Release archive
 
-# Кладёт архив программы в релиз «latest» под постоянным именем:
-# https://github.com/botsystemtioxsit/Remote/releases/download/latest/phonecast-linux.tar.gz
-# Эту ссылку использует каталог Ghost Shell Launcher.
+# Кладёт программу в релиз «latest» под постоянными именами:
+#   https://github.com/botsystemtioxsit/Remote/releases/download/latest/phonecast-linux.tar.gz
+#   https://github.com/botsystemtioxsit/Remote/releases/download/latest/phonecast-windows.zip
+# Эти ссылки использует каталог Ghost Shell Launcher.
 on:
   push:
     branches: [main, claude/phone-screen-streaming-linux-as6y97]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  PLATFORM_TOOLS_URL: https://dl.google.com/android/repository/platform-tools_r35.0.2-win.zip
+  PLATFORM_TOOLS_SHA256: 2975a3eac0b19182748d64195375ad056986561d994fffbdc64332a516300bb9
+  SCRCPY_SERVER_URL: https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4
+  SCRCPY_SERVER_SHA256: 8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e
+
 jobs:
-  release:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Проверки (Linux и подмена Windows)
+        run: |
+          pip install -r requirements.txt
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m unittest discover -s tests
       - name: Собрать архив
         run: |
           mkdir -p /tmp/pc && cp -r . /tmp/pc/phonecast
-          rm -rf /tmp/pc/phonecast/.git /tmp/pc/phonecast/.github /tmp/pc/phonecast/tests
+          rm -rf /tmp/pc/phonecast/.git /tmp/pc/phonecast/.github /tmp/pc/phonecast/tests /tmp/pc/phonecast/windows /tmp/pc/phonecast/phonecast_win.py
           tar -czf phonecast-linux.tar.gz -C /tmp/pc phonecast
       - name: Выложить в релиз latest
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Phonecast для Linux — последняя сборка" --notes "Архив программы. Обновляется автоматически. Установка: распаковать и запустить install.sh."
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Phonecast — последняя сборка" --notes "Архивы программы для Linux и Windows. Обновляются автоматически."
           gh release upload latest phonecast-linux.tar.gz --clobber
+
+  windows:
+    runs-on: windows-latest
+    needs: linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Зависимости
+        shell: pwsh
+        run: |
+          pip install -r requirements.txt pyinstaller pillow
+      - name: Скачать adb и scrcpy-server (с проверкой сумм)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dl | Out-Null
+          Invoke-WebRequest $env:PLATFORM_TOOLS_URL -OutFile dl\pt.zip
+          if ((Get-FileHash dl\pt.zip -Algorithm SHA256).Hash.ToLower() -ne $env:PLATFORM_TOOLS_SHA256) { throw 'platform-tools: сумма не совпала' }
+          Expand-Archive dl\pt.zip -DestinationPath dl\pt
+          Invoke-WebRequest $env:SCRCPY_SERVER_URL -OutFile dl\scrcpy-server-v3.3.4
+          if ((Get-FileHash dl\scrcpy-server-v3.3.4 -Algorithm SHA256).Hash.ToLower() -ne $env:SCRCPY_SERVER_SHA256) { throw 'scrcpy-server: сумма не совпала' }
+      - name: Собрать Phonecast.exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --windowed --name Phonecast --icon phonecast\icon.png `
+            --add-data "profiles;profiles" --add-data "phonecast\icon.png;phonecast" `
+            --collect-all av --collect-all sounddevice --collect-all _sounddevice_data `
+            phonecast_win.py
+          $out = 'dist\Phonecast'
+          New-Item -ItemType Directory -Force -Path "$out\platform-tools" | Out-Null
+          foreach ($f in 'adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll') { Copy-Item "dl\pt\platform-tools\$f" "$out\platform-tools\" }
+          Copy-Item dl\scrcpy-server-v3.3.4 $out
+          Copy-Item windows\install.ps1, windows\uninstall.ps1, "windows\Установить.cmd" $out
+          Copy-Item README.md "$out\README.md"
+      - name: Самопроверка собранной программы
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\Phonecast\Phonecast.exe -ArgumentList '--selftest' -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\Phonecast\phonecast.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "selftest: код $($p.ExitCode)" }
+      - name: Установка и удаление
+        shell: pwsh
+        run: |
+          $env:PHONECAST_INSTALL_DIR = "$PWD\inst\Phonecast"
+          $env:PHONECAST_MENU_DIR = "$PWD\inst\menu"
+          & powershell -NoProfile -ExecutionPolicy Bypass -File dist\Phonecast\install.ps1
+          foreach ($f in 'Phonecast.exe','platform-tools\adb.exe','scrcpy-server-v3.3.4','uninstall.ps1') {
+            if (-not (Test-Path "$env:PHONECAST_INSTALL_DIR\$f")) { throw "не установлен: $f" }
+          }
+          if (Test-Path "$env:PHONECAST_INSTALL_DIR\install.ps1") { throw 'install.ps1 не должен лежать в установленной папке' }
+          if (-not (Test-Path "$env:PHONECAST_MENU_DIR\Phonecast.lnk")) { throw 'нет ярлыка в меню' }
+          $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:PHONECAST_MENU_DIR\Phonecast.lnk")
+          if ($s.TargetPath -ne "$env:PHONECAST_INSTALL_DIR\Phonecast.exe") { throw "ярлык ведёт не туда: $($s.TargetPath)" }
+          $q = Start-Process "$env:PHONECAST_INSTALL_DIR\Phonecast.exe" -ArgumentList '--selftest' -Wait -PassThru
+          if ($q.ExitCode -ne 0) { throw "selftest установленной: код $($q.ExitCode)" }
+          & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:PHONECAST_INSTALL_DIR\uninstall.ps1"
+          if (Test-Path $env:PHONECAST_INSTALL_DIR) { throw 'папка не удалена' }
+          if (Test-Path "$env:PHONECAST_MENU_DIR\Phonecast.lnk") { throw 'ярлык не удалён' }
+      - name: Запуск окна без телефона (снимок экрана)
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path shots | Out-Null
+          $proc = Start-Process dist\Phonecast\Phonecast.exe -PassThru
+          Start-Sleep -Seconds 12
+          if ($proc.HasExited) { Get-Content "$env:LOCALAPPDATA\Phonecast\phonecast.log" -ErrorAction SilentlyContinue; throw "окно закрылось само, код $($proc.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+          $bmp.Save("$PWD\shots\wait-screen.png")
+          $proc.Refresh()
+          "окно: «$($proc.MainWindowTitle)»" | Out-File shots\info.txt
+          Stop-Process -Id $proc.Id -Force
+          Get-Content "$env:LOCALAPPDATA\Phonecast\phonecast.log" -ErrorAction SilentlyContinue | Out-File shots\log.txt
+          Get-Content shots\info.txt
+      - name: Упаковать
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\Phonecast -DestinationPath phonecast-windows.zip
+          Get-Item phonecast-windows.zip | Select-Object Name, Length
+          (Get-FileHash phonecast-windows.zip -Algorithm SHA256).Hash.ToLower() + '  phonecast-windows.zip' | Out-File -Encoding ascii phonecast-windows.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonecast-windows
+          path: |
+            phonecast-windows.zip
+            phonecast-windows.zip.sha256
+            shots/
+      - name: Снимок в ветку ci-shots-phonecast
+        if: github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $d = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Copy-Item shots\* $d
+          Push-Location $d
+          git init -q; git checkout -q -b ci-shots-phonecast
+          git config user.name 'ci'; git config user.email 'ci@users.noreply.github.com'
+          git add -A; git commit -q -m 'снимки сборки Phonecast для Windows'
+          git push -q --force "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" ci-shots-phonecast
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Выложить в релиз latest
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload latest phonecast-windows.zip phonecast-windows.zip.sha256 --clobber

@@ -17,6 +17,8 @@ import threading
 import time
 import urllib.request
 
+from . import osenv
+
 SERVER_VERSION = "3.3.4"
 SERVER_SHA256 = "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e"
 SERVER_URL = ("https://github.com/Genymobile/scrcpy/releases/download/"
@@ -37,8 +39,7 @@ class SessionError(RuntimeError):
 
 
 def data_dir():
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(base, "phonecast")
+    return osenv.data_dir()
 
 
 def _sha256(path):
@@ -55,7 +56,12 @@ def ensure_server_file(explicit_path=None):
         if not os.path.isfile(explicit_path):
             raise SessionError("server file not found: %s" % explicit_path)
         return explicit_path
-    path = os.path.join(data_dir(), "scrcpy-server-v%s" % SERVER_VERSION)
+    name = "scrcpy-server-v%s" % SERVER_VERSION
+    # The Windows build ships the server next to the program (works offline).
+    bundled = os.path.join(osenv.app_dir(), name)
+    if os.path.isfile(bundled) and _sha256(bundled) == SERVER_SHA256:
+        return bundled
+    path = os.path.join(data_dir(), name)
     if os.path.isfile(path) and _sha256(path) == SERVER_SHA256:
         return path
     os.makedirs(os.path.dirname(path), exist_ok=True)
