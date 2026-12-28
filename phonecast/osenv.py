@@ -73,3 +73,32 @@ def redirect_output_to_log():
     import time
     log.write("=== %s ===\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
     sys.stdout = sys.stderr = log
+
+
+QUIT_EVENT = "GhostShell.Plugin.Quit.phonecast-windows"
+
+
+def start_quit_watcher(on_quit, name=QUIT_EVENT):
+    """Ghost Shell Launcher asks the program to close (before an update) by
+    setting this named Windows event. Returns the thread, or None elsewhere."""
+    if not IS_WINDOWS:
+        return None
+    import ctypes
+    import threading
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    handle = kernel32.CreateEventW(None, False, False, name)
+    if not handle:
+        return None
+
+    def wait():
+        while True:
+            if kernel32.WaitForSingleObject(handle, 0xFFFFFFFF) == 0:
+                on_quit()
+                return
+            return  # failed or abandoned: stop watching
+
+    t = threading.Thread(target=wait, daemon=True, name="quit-event")
+    t.start()
+    return t

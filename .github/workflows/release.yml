@@ -102,6 +102,19 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:PHONECAST_INSTALL_DIR\uninstall.ps1"
           if (Test-Path $env:PHONECAST_INSTALL_DIR) { throw 'папка не удалена' }
           if (Test-Path "$env:PHONECAST_MENU_DIR\Phonecast.lnk") { throw 'ярлык не удалён' }
+      - name: Выход по просьбе лаунчера (событие)
+        shell: pwsh
+        run: |
+          $proc = Start-Process dist\Phonecast\Phonecast.exe -PassThru
+          $ev = $null
+          for ($i = 0; $i -lt 40 -and -not $ev; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { $ev = [System.Threading.EventWaitHandle]::OpenExisting('GhostShell.Plugin.Quit.phonecast-windows') } catch { }
+          }
+          if (-not $ev) { Stop-Process -Id $proc.Id -Force; throw 'событие выхода не появилось' }
+          $null = $ev.Set()
+          if (-not $proc.WaitForExit(20000)) { Stop-Process -Id $proc.Id -Force; throw 'программа не закрылась по событию' }
+          "закрылась сама, код $($proc.ExitCode)"
       - name: Запуск окна без телефона (снимок экрана)
         shell: powershell
         run: |
