@@ -71,6 +71,7 @@ class Launcher:
 
     def run(self):
         pygame.init()
+        osenv.start_quit_watcher(lambda: pygame.event.post(pygame.event.Event(pygame.QUIT)))
         if os.path.exists(ICON):
             try:
                 pygame.display.set_icon(pygame.image.load(ICON))
