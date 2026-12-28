@@ -2,7 +2,10 @@
 
 import re
 import shutil
+import os
 import subprocess
+
+from . import osenv
 
 
 class AdbError(RuntimeError):
@@ -10,8 +13,18 @@ class AdbError(RuntimeError):
 
 
 def adb_path():
+    if osenv.IS_WINDOWS:
+        # The Windows build carries Google's platform-tools next to the program.
+        for base in (osenv.app_dir(), osenv.data_dir()):
+            candidate = os.path.join(base, "platform-tools", "adb.exe")
+            if os.path.isfile(candidate):
+                return candidate
     path = shutil.which("adb")
     if not path:
+        if osenv.IS_WINDOWS:
+            raise AdbError(
+                "adb.exe not found. Reinstall Phonecast (it ships with adb)\n"
+                "or put Android platform-tools in the program folder.")
         raise AdbError(
             "adb not found. Install it, e.g.:\n"
             "  Debian/Ubuntu: sudo apt install adb\n"
@@ -33,18 +46,20 @@ class Adb:
 
     def run(self, *args, check=True, timeout=30):
         proc = subprocess.run(self._cmd(*args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, timeout=timeout)
+                              text=True, timeout=timeout, creationflags=osenv.NO_WINDOW)
         if check and proc.returncode != 0:
             raise AdbError("adb %s failed: %s" % (" ".join(args), (proc.stderr or proc.stdout).strip()))
         return proc.stdout
 
     def popen(self, *args, **kwargs):
+        kwargs.setdefault("creationflags", osenv.NO_WINDOW)
         return subprocess.Popen(self._cmd(*args), **kwargs)
 
     def devices(self):
         """Returns [(serial, state, description)]."""
         out = subprocess.run([self.adb, "devices", "-l"], stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, timeout=15).stdout
+                             stderr=subprocess.PIPE, text=True, timeout=15,
+                             creationflags=osenv.NO_WINDOW).stdout
         result = []
         for line in out.splitlines()[1:]:
             parts = line.split()
@@ -64,7 +79,7 @@ class Adb:
         including this program, keep running as the normal user.
         Returns True if the restart was done.
         """
-        if not shutil.which("sudo"):
+        if osenv.IS_WINDOWS or not shutil.which("sudo"):
             return False
         try:
             if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL,

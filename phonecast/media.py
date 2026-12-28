@@ -8,6 +8,7 @@ import time
 
 import av
 
+from . import osenv
 from .session import read_packet
 
 
@@ -118,8 +119,50 @@ class VideoDecoder(threading.Thread):
                 self.on_eof()
 
 
+# On Windows there is no command-line player: sound goes through the
+# sounddevice library inside this process (see _DeviceSink).
+IN_PROCESS = "in-process"
+
+
+class _DeviceSink:
+    """Stands in for a player process: takes raw s16le 48 kHz stereo PCM."""
+
+    def __init__(self):
+        import sounddevice
+        # latency "low" keeps the delay small; write() blocks until there is room.
+        self._stream = sounddevice.RawOutputStream(samplerate=48000, channels=2, dtype="int16",
+                                                   latency="low")
+        self._stream.start()
+        self.stdin = self
+
+    def write(self, data):
+        self._stream.write(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        try:
+            self._stream.stop()
+            self._stream.close()
+        except Exception:  # noqa: BLE001 - the device may already be gone
+            pass
+
+    def poll(self):
+        return None if self._stream.active else 0
+
+    def terminate(self):
+        self.close()
+
+
 def find_audio_player():
     """Command that plays raw s16le 48 kHz stereo PCM from stdin, or None."""
+    if osenv.IS_WINDOWS:
+        try:
+            import sounddevice  # noqa: F401
+        except (ImportError, OSError):
+            return None
+        return IN_PROCESS
     if shutil.which("pacat"):  # PulseAudio / PipeWire-pulse
         # 80 ms: 40 ms ran dry regularly on virtualized audio (Chromebooks)
         return ["pacat", "--playback", "--raw", "--format=s16le", "--rate=48000",
@@ -159,17 +202,20 @@ class AudioPlayer(threading.Thread):
 
     def run(self):
         try:
-            self._proc = subprocess.Popen(self.command, stdin=subprocess.PIPE,
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError as e:
+            if self.command == IN_PROCESS:
+                self._proc = _DeviceSink()
+            else:
+                self._proc = subprocess.Popen(self.command, stdin=subprocess.PIPE,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, ImportError) as e:
             print("phonecast: cannot start audio player: %s" % e, file=sys.stderr)
             self._drain()
             return
         try:
             import fcntl
             fcntl.fcntl(self._proc.stdin.fileno(), F_SETPIPE_SZ, PIPE_BYTES)
-        except (ImportError, OSError):
-            pass
+        except (ImportError, OSError, AttributeError):
+            pass  # Windows or not a pipe: nothing to size
         silence = b""
         base = None
         base_t = 0.0

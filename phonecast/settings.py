@@ -3,6 +3,8 @@
 import json
 import os
 
+from . import osenv
+
 # Bumped when defaults change in a way that must replace values saved by an
 # older version (quality settings that older versions lowered automatically).
 VERSION = 3
@@ -40,8 +42,7 @@ DEFAULTS = {
 
 
 def config_dir():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "phonecast")
+    return osenv.config_dir()
 
 
 def settings_path():
