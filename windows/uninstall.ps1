@@ -1,4 +1,4 @@
-# Убирает Phonecast: программу и ярлык. Настройки (%APPDATA%\Phonecast) остаются.
+﻿# Убирает Phonecast: программу и ярлык. Настройки (%APPDATA%\Phonecast) остаются.
 $ErrorActionPreference = 'Stop'
 $dest = if ($env:PHONECAST_INSTALL_DIR) { $env:PHONECAST_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Phonecast' }
 $menu = if ($env:PHONECAST_MENU_DIR) { $env:PHONECAST_MENU_DIR } else { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' }

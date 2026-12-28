@@ -1,4 +1,4 @@
-# Устанавливает Phonecast для текущего пользователя (права администратора не нужны):
+﻿# Устанавливает Phonecast для текущего пользователя (права администратора не нужны):
 # копирует программу в %LOCALAPPDATA%\Programs\Phonecast и добавляет ярлык в меню «Пуск».
 # Для проверок можно подменить папки: PHONECAST_INSTALL_DIR, PHONECAST_MENU_DIR.
 $ErrorActionPreference = 'Stop'
